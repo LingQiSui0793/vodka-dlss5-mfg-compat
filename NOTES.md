@@ -1028,3 +1028,84 @@ frames, motion masking hides most, zero fast-motion flicker
 not claimable. DXC cs_6_0 + cs_5_1 pass, diff-check pass.
 Bat unchanged. Test: static/indoor 30s, entry, slow drive
 bright sky, fast drive/fight, view turn; log v27 dual-zone.
+
+## v28: indoor / cutscene / fast-camera flicker
+Hardware v27: no ghosting, driving no flicker, entry slight
+flash; indoor, story cutscenes, fast camera turn flicker
+(02:10-02:34). Those are partial-release zones toggling into
+passthrough (raw model noise pulse) + low-light disagreement
+opening adapt. v28: zone smoothstep 0.20-0.70 -> 0.45-0.90,
+fast disp tier 18-40 -> 28-55px (reprojection carries locked
+field through fast cam), static tau 0.04->0.015, slew
+0.0015->0.0006, detail static x0.10->x0.04, disagreement
+adapt thresholds raised (low 0.55-1.10, mid 0.50-1.00,
+detail 0.55-1.10), indoor low-light adapt clamp x(1-0.7*dark).
+Occlusion/sky valid passthrough retained = no ghosting path
+unchanged. DXC cs_6_0 + cs_5_1 pass, diff-check pass.
+Test: indoor, cutscene, fast turn, driving ghost check.
+
+## v29: frozen static field + indoor amplitude cap
+Hardware v28: indoor still flickers, outdoor occasionally, no
+ghosting. v29: static tau 0.015->0.002, slew 0.0006->0.00005
+(field frozen at rest), detail static x0.04->x0.01, unfreeze
+only on lighting-state break (disagree low/detail 0.85-1.40,
+mid 0.80-1.30), zone hysteresis widened smoothstep
+0.60-0.98, fast disp 40-70px, indoor/low-light correction
+amplitude cap x0.55 (low+mid, smooth by luma), indoor adapt
+clamp x(1-0.85*dark) both bands. Motion/occlusion/sky
+passthrough retained = no ghosting, driving unchanged.
+DXC cs_6_0 + cs_5_1 pass, diff-check pass. Bat unchanged.
+Test: indoor, cutscene, outdoor static, driving ghost check;
+log v29 frozen static.
+
+## v30: fast-camera / cut / indoor-outdoor flicker
+Hardware v29: fast view movement and camera cuts flicker,
+indoor->outdoor flickers; no ghosting. v30: zone smoothstep
+0.60-0.98 -> 0.75-1.0, fast disp tier 40-70 -> 90-140px
+(reprojection carries frozen field through fast cam, no
+passthrough raw-noise pulse), adapt fast-cam freeze
+x(1-0.85*cam_fast*valid) low+mid, disagreement reseed capped
+x0.25 (gradual convergence over ~10+ frames, not jump),
+trust fades widened (low 0.45-0.9/1.2-2.0, mid 0.35-0.65/
+1.0-1.6), dark ramp 0.01-0.10 -> 0.01-0.35 for gradual
+indoor-outdoor amplitude. Occlusion/sky valid passthrough
+retained = no ghosting. DXC cs_6_0 + cs_5_1 pass, diff-check
+pass. Bat unchanged. Test: fast turn, cutscene cuts,
+indoor->outdoor, driving ghost check; log v30.
+
+## v31: lighting-jump gradual reseed
+Hardware v30 video: shadow->sunlight camera cut and
+indoor->outdoor cut whole-screen brightness jump flicker.
+v31: disagreement adapt cap 0.25->0.08 low+mid (multi-frame
+fade-in reseed), global correction slew cap 0.35->0.06
+log/frame (driving speed x zone path restores 0.35 = no
+ghosting/driving unchanged), trust fade widened low
+1.2-2.0->1.6-2.6, mid 1.0-1.6->1.4-2.2. DXC cs_6_0+cs_5_1
+pass, diff-check pass. Bat unchanged. Test: shadow->sun
+cut, indoor->outdoor cut, driving ghost check; log v31
+lighting-jump gradual reseed.
+
+## v32: cut-ramp (no per-gen hook) — feasibility + longer ramp
+Feasibility (honest): true per-generated-frame NR correction is
+NOT possible in this architecture. Streamline's proxy swapchain
+generates, presents and paces generated frames internally
+(crates/larp-gpu/src/streamline.rs header: "generated, presented
+and paced by Streamline itself... the layer has no pacing of its
+own for them"); there is no surface hook per generated frame.
+NR correction runs on the real frame before present; DLSS-G then
+interpolates the already-corrected picture. Fixing generated
+frames individually would mean replacing Streamline pacing —
+crash risk, out of scope. So v32 is mitigation only: make the
+real-frame correction ramp after a lighting cut much longer and
+smoother so interpolated frames inherit a gentler transition.
+Changes (shader.hlsl low+mid bands): disagreement adapt cap
+0.08->0.02 (reseed spread over ~4x more real frames), low-band
+brightness slew cap 0.06->0.015 log/frame, trust handback
+widened (low 1.6/2.6->2.2/3.4, mid 1.4/2.2->1.9/2.9). Driving
+path unchanged: zone/fast still open adapt fully and
+speed x zone restores 0.35 slew = no ghosting change expected.
+Trade-off: after a hard lighting cut the correction now takes
+noticeably longer to fully settle (slow fade instead of jump).
+DXC cs_6_0 + cs_5_1 pass, git diff --check pass. Bat unchanged.
+Test: shadow->sun cut, indoor->outdoor cut, cutscene cuts,
+driving ghost check; log "v32 cut-ramp (no per-gen hook)".

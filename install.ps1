@@ -1,5 +1,5 @@
 param([switch]$Uninstall)
-# VODKA DLSS5 + MFG compat v27 installer - author: Hua / LingQisui
+# VODKA DLSS5 + MFG compat v32 installer - author: Hua / LingQisui
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 
@@ -11,7 +11,7 @@ $folder = $dlg.SelectedPath
 $found = @('vodka-launcher.exe','vodka-continued-launcher.exe','vodka.exe') |
     Where-Object { Test-Path (Join-Path $folder $_) }
 if (-not $found) {
-    [System.Windows.Forms.MessageBox]::Show('No VODKA launcher found in this folder.', 'DLSS5+MFG compat v27') | Out-Null
+    [System.Windows.Forms.MessageBox]::Show('No VODKA launcher found in this folder.', 'DLSS5+MFG compat v32') | Out-Null
     exit 1
 }
 
@@ -27,17 +27,17 @@ if ($Uninstall) {
     } else {
         Write-Host 'No backup found; edit larpExe in launcher-config.json manually.'
     }
-    Write-Host 'Uninstall done. You can delete vodka-compat-v27.exe and the launch bat from the VODKA folder.'
+    Write-Host 'Uninstall done. You can delete vodka-compat-v32.exe and the launch bat from the VODKA folder.'
     pause; exit
 }
 
-Copy-Item (Join-Path $srcDir 'vodka-compat-v27.exe') (Join-Path $folder 'vodka-compat-v27.exe') -Force
+Copy-Item (Join-Path $srcDir 'vodka-compat-v32.exe') (Join-Path $folder 'vodka-compat-v32.exe') -Force
 Copy-Item (Join-Path $srcDir 'launch-vodka-dlss5-mfg-compat.bat') (Join-Path $folder 'launch-vodka-dlss5-mfg-compat.bat') -Force
 
 if (-not (Test-Path $configDir)) { New-Item -ItemType Directory $configDir | Out-Null }
 if ((Test-Path $config) -and -not (Test-Path $backup)) { Copy-Item $config $backup }
 $json = if (Test-Path $config) { Get-Content $config -Raw -Encoding UTF8 | ConvertFrom-Json } else { [pscustomobject]@{} }
-$exePath = Join-Path $folder 'vodka-compat-v27.exe'
+$exePath = Join-Path $folder 'vodka-compat-v32.exe'
 # launcher-config may nest exe path under paths.larpExe or top-level larpExe
 if ($json.PSObject.Properties['paths'] -and $json.paths.PSObject.Properties['larpExe']) {
     $json.paths.larpExe = $exePath
@@ -57,6 +57,6 @@ $lnk.TargetPath = Join-Path $folder 'launch-vodka-dlss5-mfg-compat.bat'
 $lnk.WorkingDirectory = $folder
 $lnk.Save()
 
-Write-Host 'Installed v27. Launch VODKA from the desktop shortcut "VODKA DLSS5+MFG compat".'
+Write-Host 'Installed v32. Launch VODKA from the desktop shortcut "VODKA DLSS5+MFG compat".'
 Write-Host 'In game: DLSS frame generation 4x, MFG Unlocker on, Neural Rendering on, Reflex on.'
 pause

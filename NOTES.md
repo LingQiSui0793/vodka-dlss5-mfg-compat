@@ -894,3 +894,137 @@ DXC cs_6_0 + cs_5_1 pass; git diff --check, patch reverse
 + clean-HEAD apply-check pass. Rust not compiled on VM.
 Test: static 30s, view turn, sprint, fight -- flicker
 degree each; ghosting must stay gone.
+
+## v21: amplitude decoupling (release modulated correction strength)
+Hardware: v20 release 0.5 accepted 22:05, later scene flicker
+intolerable; release 0.25 + DETAIL 0.01 + RATIO 0.005 still
+flickered (23:24), no ghosting. Root cause in temporal_factor:
+the applied low/mid correction was multiplied by (1 - rel) /
+(1 - rel_mid), so release controlled not only how fast the
+stored field tracks but the STRENGTH of correction applied:
+object motion ~96% of the field, camera motion ~79% at
+release 0.25 (85% vs 15% at release 1). MV/cam noise toggling
+rel therefore modulated correction amplitude per real frame --
+flicker even with a perfectly steady stored field, and why
+lowering release/slews (v17-v20) only lightened it.
+Changes (shader + log line; no new surface/descriptor):
+1. Remove (1 - rel) and (1 - rel_mid) from applied low/mid
+   correction. Release now only sets target blend + slew
+   (field tracking speed); applied correction is always the
+   full stabilized field.
+2. Motion slews halved: low 0.07/0.13 -> 0.035/0.065,
+   mid 0.06/0.14/0.20 -> 0.03/0.07/0.10, detail
+   0.2/0.5/1.0 -> 0.10/0.25/0.5. Tracking settles in
+   ~4-8 real frames; full-amplitude converging field is
+   ordinary temporal smoothing, not a strength pulse.
+Risk: stale field at full amplitude during convergence =
+ghosting/halo return, esp. view turn (cam rel was suppressing
+it). Counterweights: reprojection, release-accelerated target
+blend. If ghosting returns but flicker dies, next step is
+partial decoupling (e.g. amplitude floor 0.85), not re-adding
+full (1 - rel). Bat: keep MOTION_RELEASE=0.5 for A/B vs
+accepted v20 (0.25 also fine); DETAIL/RATIO back to
+0.02/0.01 optional. DXC cs_6_0 + cs_5_1 pass; git diff
+--check, clean-HEAD patch apply-check pass. Rust not compiled
+on VM.
+Test: same flicker scene first, then view turn, sprint,
+fight, shadow rim -- flicker degree + ghosting each.
+
+## v22: long-tau field update
+Hardware: v21 still flickered, no ghosting (23:52). Amplitude
+decoupling was not the (only) pulse; the field update itself
+steps: low/mid delta was ~26% of (current-history) per real
+frame, slew cap 0.035-0.065 log units. v22: low/mid delta
+x0.12 (settle ~30+ real frames, ~1.2s at 25fps), motion
+slews ~9x down low 0.004/0.008, mid 0.004/0.008, detail
+0.015/0.03 (static detail limit x0.25). Fast tier kept wide
+for ghost guard: mid 0.06 no tau cut, detail 0.35.
+Reprojection carries the slow field with the picture;
+lighting-scale breaks hand back via disagreement trust fade.
+Risk: lighting lag ~1s after scene/lighting change, possible
+stale-field halo in sustained pan. Bat unchanged
+(MOTION_RELEASE=0.5). DXC cs_6_0+cs_5_1 pass, diff-check pass.
+
+## v23: disagreement-adaptive tau
+Hardware: v22 flickered on game entry and fast terrain
+change, driving objects dragged (00:21). Long tau is right
+where history agrees, wrong where it describes another
+lighting state. v23: per-pixel adapt from disagreement.
+Low smoothstep(0.08,0.35): tau 0.12->1, slew 0.004/0.008
+->0.035/0.065, plus speed tier (10-28px) slew 0.06.
+Mid smoothstep(0.05,0.25): tau->1, slew->0.03/0.06,
+fast 0.06->0.10. Detail smoothstep(0.10,0.40): slew
+0.015/0.03->0.10/0.25, fast 0.35->0.5. Agreed pixels
+keep v22 long tau; amplitude decoupled. DXC cs_6_0 +
+cs_5_1 pass, diff-check pass. Bat unchanged.
+
+## v24: disocclusion / sky streak fade
+Hardware v23 screenshot: vertical streaks in sky while driving
+(stale pole/building correction in disoccluded sky; sky MV ~0
+vs fast foreground, wide low/mid low-passes smear it). v24
+occlusion_fade: MV spatial discontinuity (centre vs +-8px,
+smoothstep 5-14px) and/or reprojected-landing luma
+disagreement while moving multiply `valid` -> applied
+correction hands back to current frame and history write
+reseeds from current ratio. Motion/discontinuity gated, so
+static = v23 exactly. Rest of v23 adaptive tau unchanged.
+DXC cs_6_0 + cs_5_1 pass, diff-check pass. Bat unchanged.
+Test: drive same street (sky streaks gone?), indoor/entry
+flicker report still pending from v23.
+
+## v25: sky / far-field ghost reset
+Hardware v24 screenshot (01:16, riding, overcast): whole building
+silhouettes ghosted in sky. v24 +-8px MV discontinuity missed sky
+interiors far from boundaries; sky MV ~0 keeps stale correction
+screen-locked while world moves. v25 occlusion_fade: multi-scale
+MV taps +-8/32/64px, disc threshold 5-14 -> 2.5-7px, luma moved
+thresholds 0.08-0.30/0.18-0.45 -> 0.04-0.15/0.10-0.30, plus
+far_field term: locally uniform (shown-luma gradient +-16px
+<0.015-0.06) pixel whose displacement is far below neighbourhood
+max motion (diff 4-12px, neigh 6-14px) fades correction to
+current frame + history reseeds from current ratio, regardless of
+landing agreement. Uniform foreground moving with neighbourhood
+untouched; static (neigh motion ~0) = v23 exactly, no new static
+flicker path. DXC cs_6_0 + cs_5_1 pass, diff-check pass. Bat
+unchanged. Test: ride/drive same overcast street (sky ghosts
+gone?), static/indoor flicker unchanged, uniform wall pan.
+
+## v26: sky kill (unconditional bright-sky handback)
+Hardware v25 screenshot (01:26, slow golf cart, bright cloudy
+sky): vertical streaks upper-left sky still. Slow vehicle ->
+neighbourhood motion under far-field gate; cloud texture ->
+absolute grad over uniform threshold. v26: sky term in
+occlusion_fade with no MV dependence: shown_luma
+smoothstep(0.28,0.50) * relative-gradient uniform
+(1-smoothstep(0.10,0.30, grad/(luma+0.08))) * upper frame
+(1-smoothstep(0.35,0.55,uv.y)) -> correction = current frame,
+history reseeds current ratio. Sky ratio smooth, no pulse;
+ground/lower/textured keeps stabilization. Far-field gates
+also lowered: neigh 6-14->3-8px, diff 4-12->2-6px, uniform
+grad 0.015-0.06->0.03-0.12. DXC cs_6_0+cs_5_1 pass (with
+transfer.hlsl prelude), diff-check pass. Bat unchanged.
+Test: same bright-sky street slow drive (streaks gone?),
+static sky flicker, ground NR unchanged.
+
+## v27: dual-zone temporal partition
+Blake asked for neither flicker nor ghosting. v21-v26: one
+global time constant trades one for the other. v27 partitions
+per pixel: static/slow zone near-locked (tau 0.04, slew
+0.0015 log/frame low/mid, detail limit x0.10) = no visible
+per-real-frame change, no pulse, reprojection exact at rest
+so no ghost; motion/occlusion/sky zone current-frame
+passthrough (tau 1, slew 0.35, detail limit 1.0, field =
+current, history reseeds) = nothing stale to drag. Zone from
+release amount (dead zone + attack limit + linear decay to
+exact 0 + spatial smoothing = temporal hysteresis + spatial
+feather) via smoothstep(0.20,0.70), plus occlusion/sky valid
+handback (v26 sky kill retained). Disagreement opens static
+zone only at lighting-break scale (low 0.35-0.90, mid
+0.30-0.80, detail 0.35-0.90), ending entry/terrain flicker
+from v23 adapt. Honest floor: generated frames carry no NR
+correction step, no per-generated-frame hook exists; sustained
+fast motion passthrough presents raw model noise on real
+frames, motion masking hides most, zero fast-motion flicker
+not claimable. DXC cs_6_0 + cs_5_1 pass, diff-check pass.
+Bat unchanged. Test: static/indoor 30s, entry, slow drive
+bright sky, fast drive/fight, view turn; log v27 dual-zone.
